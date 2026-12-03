@@ -191,10 +191,10 @@ struct SubswapQuotaTests {
         let pools = snapshot.ringPools(for: account)
         #expect(pools.count == 2)
         #expect(pools[0].title == "Gemini")
-        #expect(pools[0].rings.map(\.label) == ["5h", "7d"])
+        #expect(pools[0].rings.map(\.label) == ["Gemini 5H", "Gemini 7D"])
         #expect(!pools[0].isUnavailable)
         #expect(pools[1].title == "Claude/GPT")
-        #expect(pools[1].rings.map(\.label) == ["5h", "7d"])
+        #expect(pools[1].rings.map(\.label) == ["Claude 5H", "Claude 7D"])
         #expect(pools[1].isUnavailable)
 
         let geminiHues = snapshot.ringHues(for: pools[0])

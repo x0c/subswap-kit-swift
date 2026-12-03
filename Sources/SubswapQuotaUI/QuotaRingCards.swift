@@ -43,7 +43,6 @@ public struct RingProviderCard: View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             let presented = snapshot.presentation(at: timeline.date)
             let accounts = Self.stableOrder(presented.accounts(for: provider))
-            let isMultiPool = accounts.contains { presented.ringPools(for: $0).count > 1 }
             VStack(alignment: .leading, spacing: RingRowMetrics.headingGap) {
                 ProviderHeading(snapshot: snapshot, provider: provider)
                     .padding(.leading, RingRowMetrics.groupInset + RingRowMetrics.padding)
@@ -65,7 +64,7 @@ public struct RingProviderCard: View {
                 .padding(RingRowMetrics.groupInset)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
                 .background(
-                    RingRowMetrics.groupShape(ringSize: ringSize, multiPool: isMultiPool).fill(RingSurface.card)
+                    RingRowMetrics.groupShape(ringSize: ringSize).fill(RingSurface.card)
                 )
             }
         }
@@ -97,20 +96,14 @@ public enum RingRowMetrics {
     public static let identityWidth: CGFloat = 200
     public static let wideColumnWidth: CGFloat = 84
 
-    public static let multiPoolCornerRadius: CGFloat = 22
-
     public static func rowShape(ringSize: CGFloat, multiPool: Bool = false) -> RoundedRectangle {
-        RoundedRectangle(
-            cornerRadius: multiPool ? multiPoolCornerRadius : ringSize / 2 + padding,
-            style: .continuous
-        )
+        _ = multiPool
+        return RoundedRectangle(cornerRadius: ringSize / 2 + padding, style: .continuous)
     }
 
     public static func groupShape(ringSize: CGFloat, multiPool: Bool = false) -> RoundedRectangle {
-        RoundedRectangle(
-            cornerRadius: (multiPool ? multiPoolCornerRadius : ringSize / 2 + padding) + groupInset,
-            style: .continuous
-        )
+        _ = multiPool
+        return RoundedRectangle(cornerRadius: ringSize / 2 + padding + groupInset, style: .continuous)
     }
 }
 
@@ -293,57 +286,44 @@ public struct RingAccountRow: View {
     }
 
     private func multiPoolContent(_ pools: [RingPool]) -> some View {
-        let poolRingSize: CGFloat = ringSize <= 48 ? 38 : 44
-        let poolTitles = pools.compactMap(\.title)
         let samples = snapshot.accounts(for: account.provider)
             .flatMap { snapshot.ringPools(for: $0) }
             .flatMap(\.rings)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 8) {
-                identity
-                Spacer(minLength: 0)
-                if isSwapping {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityLabel(Text("provider.switching", bundle: .module))
-                }
-            }
-            .padding(.horizontal, 2)
-
-            VStack(alignment: .leading, spacing: 10) {
-                ForEach(pools) { pool in
-                    let poolHues = snapshot.ringHues(for: pool)
-                    HStack(alignment: .center, spacing: 12) {
-                        QuotaRingsView(rings: pool.rings, hues: poolHues, lineWidthRatio: 0.14)
-                            .frame(width: poolRingSize, height: poolRingSize)
-                        if let title = pool.title {
-                            ZStack(alignment: .leading) {
-                                ForEach(poolTitles, id: \.self) { sample in
-                                    Text(sample)
-                                        .font(.caption.weight(.semibold))
-                                        .hidden()
-                                        .accessibilityHidden(true)
-                                }
-                                Text(title)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(pool.isUnavailable ? .tertiary : .secondary)
-                            }
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+            ForEach(Array(pools.enumerated()), id: \.element.id) { index, pool in
+                let poolHues = snapshot.ringHues(for: pool)
+                HStack(alignment: .center, spacing: 14) {
+                    QuotaRingsView(rings: pool.rings, hues: poolHues)
+                        .frame(width: ringSize, height: ringSize)
+                    if index == 0 {
+                        VStack(alignment: .leading, spacing: 6) {
+                            identity
+                            poolColumns(pool, hues: poolHues, samples: samples)
                         }
-                        #if os(macOS)
-                        RingWindowColumns(rings: pool.rings, hues: poolHues, valueFont: valueFont, columnSamples: samples)
-                            .fixedSize(horizontal: true, vertical: false)
-                        #else
-                        RingWindowColumns(rings: pool.rings, hues: poolHues, valueFont: valueFont, columnSamples: samples)
-                        #endif
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if isSwapping {
+                            ProgressView()
+                                .controlSize(.small)
+                                .accessibilityLabel(Text("provider.switching", bundle: .module))
+                        }
+                    } else {
+                        poolColumns(pool, hues: poolHues, samples: samples)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(RingRowMetrics.padding)
+        .frame(minHeight: ringSize + RingRowMetrics.padding * 2, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func poolColumns(_ pool: RingPool, hues: [String: RingHue], samples: [RingValue]) -> some View {
+        #if os(macOS)
+        RingWindowColumns(rings: pool.rings, hues: hues, valueFont: valueFont, columnSamples: samples)
+            .fixedSize(horizontal: true, vertical: false)
+        #else
+        RingWindowColumns(rings: pool.rings, hues: hues, valueFont: valueFont, columnSamples: samples)
+        #endif
     }
 }

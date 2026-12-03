@@ -176,10 +176,7 @@ public extension SubswapSnapshot {
                     || (!key.isEmpty && account.isPoolQuotaUnavailable(for: key))
                 let values = sortedWindows.map { window -> RingValue in
                     let quota = account.quotas.first { $0.window == window }
-                    let label = quota?.poolShortWindow
-                        ?? QuotaSnapshot.shortLabel(
-                            for: QuotaWindowOrder.poolComponents(for: window)?.windowToken ?? window
-                        )
+                    let label = quota?.shortWindow ?? quotaWindowLabel(window, provider: account.provider)
                     return RingValue(
                         window: window,
                         label: label,
@@ -418,8 +415,12 @@ public struct RingWindowColumns: View {
                 ZStack(alignment: .topLeading) {
                     if let columnSamples {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(ring.label.uppercased())
-                                .font(.caption2.weight(.semibold))
+                            ZStack(alignment: .leading) {
+                                ForEach(Self.labelSamples(for: ring, in: columnSamples), id: \.self) { sample in
+                                    Text(sample.uppercased())
+                                        .font(.caption2.weight(.semibold))
+                                }
+                            }
                             Text("100%")
                                 .font(valueFont)
                                 .monospacedDigit()
@@ -454,6 +455,15 @@ public struct RingWindowColumns: View {
                 .frame(minWidth: minColumnWidth, maxWidth: columnSamples == nil ? .infinity : nil, alignment: .leading)
             }
         }
+    }
+
+    public static func labelSamples(for ring: RingValue, in samples: [RingValue]) -> [String] {
+        let targetToken = QuotaWindowOrder.poolComponents(for: ring.window)?.windowToken ?? ring.window
+        return Array(Set(
+            (samples.filter {
+                (QuotaWindowOrder.poolComponents(for: $0.window)?.windowToken ?? $0.window) == targetToken
+            } + [ring]).map(\.label)
+        )).sorted()
     }
 
     public static func resetSamples(for ring: RingValue, in samples: [RingValue]) -> [String] {
