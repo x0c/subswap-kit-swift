@@ -83,14 +83,32 @@ public struct RingHue: Sendable, Equatable {
         ),
     ]
 
+    /// 单个同心圆环组件的可读性上限：超过 3 个窗口时拆分为多个子池行，避免内环塌缩。
+    public static let maxConcentricRings = 3
+
     /// `poolIndex` 是该窗口在非时间池中的序号，只在无法解析时长时使用。
     public static func hue(for window: String, poolIndex: Int) -> RingHue {
-        guard let seconds = QuotaWindowOrder.durationSeconds(for: window) else {
+        guard let seconds = QuotaWindowOrder.poolWindowDurationSeconds(for: window) else {
             return pools[poolIndex % pools.count]
         }
         if seconds <= 12 * 3_600 { return .short }
         if seconds <= 10 * 86_400 { return .week }
         return .month
+    }
+}
+
+/// 一组渲染在同一个同心圆环里的额度窗口（最多 3 环）。
+public struct RingPool: Identifiable, Hashable, Sendable {
+    public let id: String
+    public let title: String?
+    public let rings: [RingValue]
+    public let isUnavailable: Bool
+
+    public init(id: String, title: String?, rings: [RingValue], isUnavailable: Bool) {
+        self.id = id
+        self.title = title
+        self.rings = rings
+        self.isUnavailable = isUnavailable
     }
 }
 
@@ -111,15 +129,130 @@ public extension SubswapSnapshot {
             }
     }
 
-    /// 可用账号按窗口固定色相；整号耗尽时所有窗口共用中性灰。
+    /// 按子池拆分的圆环分组：多子池账号（如 Antigravity）每个子池独立成行且不超过 3 环；
+    /// 单池账号若超过 3 环则按 3 环切片，保证每个同心圆都清晰可读。
+    func ringPools(for account: AccountSnapshot) -> [RingPool] {
+        let providerAccounts = accounts(for: account.provider)
+        let windows = quotaWindows(for: account.provider).filter { $0 != "reset_credits" }
+        guard !windows.isEmpty else {
+            return [RingPool(id: "default", title: nil, rings: [], isUnavailable: account.isQuotaUnavailable)]
+        }
+
+        func poolKey(for window: String) -> String? {
+            if let key = QuotaWindowOrder.poolComponents(for: window)?.poolKey { return key }
+            return providerAccounts.lazy.flatMap(\.quotas).first { $0.window == window }?.poolKey
+        }
+
+        var orderedPoolKeys: [String] = []
+        var groupedWindows: [String: [String]] = [:]
+        for window in windows {
+            let key = poolKey(for: window) ?? ""
+            if groupedWindows[key] == nil { orderedPoolKeys.append(key) }
+            groupedWindows[key, default: []].append(window)
+        }
+
+        let namedKeys = orderedPoolKeys.filter { !$0.isEmpty }
+        if namedKeys.count >= 2 {
+            var pools: [RingPool] = []
+            for key in orderedPoolKeys {
+                let rawWindows = groupedWindows[key] ?? []
+                let sortedWindows = rawWindows.enumerated().sorted { lhs, rhs in
+                    let left = QuotaWindowOrder.poolWindowDurationSeconds(for: lhs.element)
+                    let right = QuotaWindowOrder.poolWindowDurationSeconds(for: rhs.element)
+                    switch (left, right) {
+                    case let (l?, r?): return l == r ? lhs.offset < rhs.offset : l < r
+                    case (_?, nil): return true
+                    case (nil, _?): return false
+                    case (nil, nil): return lhs.offset < rhs.offset
+                    }
+                }.map(\.element)
+
+                let title: String? = key.isEmpty ? nil : (
+                    providerAccounts.lazy.flatMap(\.quotas)
+                        .first { $0.poolKey == key && $0.poolDisplayName != nil }?.poolDisplayName
+                        ?? key.capitalized
+                )
+                let unavailable = account.isQuotaUnavailable
+                    || (!key.isEmpty && account.isPoolQuotaUnavailable(for: key))
+                let values = sortedWindows.map { window -> RingValue in
+                    let quota = account.quotas.first { $0.window == window }
+                    let label = quota?.poolShortWindow
+                        ?? QuotaSnapshot.shortLabel(
+                            for: QuotaWindowOrder.poolComponents(for: window)?.windowToken ?? window
+                        )
+                    return RingValue(
+                        window: window,
+                        label: label,
+                        fraction: quota?.remainingFraction,
+                        valueText: quota?.remainingDescription ?? "—",
+                        resetText: quota.flatMap { $0.resetAt == nil ? nil : $0.resetDescription() }
+                    )
+                }
+                for (chunkIndex, chunk) in stride(from: 0, to: values.count, by: RingHue.maxConcentricRings).enumerated() {
+                    let slice = Array(values[chunk..<min(chunk + RingHue.maxConcentricRings, values.count)])
+                    let poolID = chunkIndex == 0 ? (key.isEmpty ? "other" : key) : "\(key)-\(chunkIndex)"
+                    pools.append(RingPool(
+                        id: poolID,
+                        title: chunkIndex == 0 ? title : nil,
+                        rings: slice,
+                        isUnavailable: unavailable
+                    ))
+                }
+            }
+            return pools
+        }
+
+        let flat = ringValues(for: account)
+        if flat.count <= RingHue.maxConcentricRings {
+            return [RingPool(id: "default", title: nil, rings: flat, isUnavailable: account.isQuotaUnavailable)]
+        }
+        return stride(from: 0, to: flat.count, by: RingHue.maxConcentricRings).enumerated().map { index, start in
+            let slice = Array(flat[start..<min(start + RingHue.maxConcentricRings, flat.count)])
+            return RingPool(id: "group-\(index)", title: nil, rings: slice, isUnavailable: account.isQuotaUnavailable)
+        }
+    }
+
+    /// 供单圆环小组件格子选取主子池（不超过 3 环）：优先展示仍可用且最紧张的池，全耗尽时取首个池。
+    func widgetRingPool(for account: AccountSnapshot) -> RingPool {
+        let pools = ringPools(for: account)
+        guard pools.count > 1 else {
+            return pools.first ?? RingPool(id: "empty", title: nil, rings: [], isUnavailable: account.isQuotaUnavailable)
+        }
+        let available = pools.filter { !$0.isUnavailable }
+        let candidates = available.isEmpty ? pools : available
+        return candidates.min { lhs, rhs in
+            let leftMin = lhs.rings.compactMap(\.fraction).min() ?? 1.0
+            let rightMin = rhs.rings.compactMap(\.fraction).min() ?? 1.0
+            return leftMin < rightMin
+        } ?? pools[0]
+    }
+
+    /// 为单个圆环子池配色：该池耗尽时置灰，否则按窗口时长取色。
+    func ringHues(for pool: RingPool) -> [String: RingHue] {
+        var poolIndex = 0
+        var result: [String: RingHue] = [:]
+        for ring in pool.rings {
+            let isNonTime = QuotaWindowOrder.poolWindowDurationSeconds(for: ring.window) == nil
+            result[ring.window] = pool.isUnavailable
+                ? .unavailable : RingHue.hue(for: ring.window, poolIndex: poolIndex)
+            if isNonTime { poolIndex += 1 }
+        }
+        return result
+    }
+
+    /// 可用账号按窗口固定色相；整号耗尽时全灰，多子池账号仅将已耗尽子池置灰。
     func ringHues(for rings: [RingValue], account: AccountSnapshot) -> [String: RingHue] {
         var poolIndex = 0
         var result: [String: RingHue] = [:]
         for ring in rings {
-            let isPool = QuotaWindowOrder.durationSeconds(for: ring.window) == nil
-            result[ring.window] = account.isQuotaUnavailable
+            let isNonTime = QuotaWindowOrder.poolWindowDurationSeconds(for: ring.window) == nil
+            let poolKey = QuotaWindowOrder.poolComponents(for: ring.window)?.poolKey
+                ?? account.quotas.first(where: { $0.window == ring.window })?.poolKey
+            let poolBlocked = account.isQuotaUnavailable
+                || (poolKey.map { account.isPoolQuotaUnavailable(for: $0) } ?? false)
+            result[ring.window] = poolBlocked
                 ? .unavailable : RingHue.hue(for: ring.window, poolIndex: poolIndex)
-            if isPool { poolIndex += 1 }
+            if isNonTime { poolIndex += 1 }
         }
         return result
     }
@@ -324,6 +457,11 @@ public struct RingWindowColumns: View {
     }
 
     public static func resetSamples(for ring: RingValue, in samples: [RingValue]) -> [String] {
-        Array(Set((samples.filter { $0.window == ring.window } + [ring]).compactMap(\.resetText))).sorted()
+        let targetToken = QuotaWindowOrder.poolComponents(for: ring.window)?.windowToken ?? ring.window
+        return Array(Set(
+            (samples.filter {
+                (QuotaWindowOrder.poolComponents(for: $0.window)?.windowToken ?? $0.window) == targetToken
+            } + [ring]).compactMap(\.resetText)
+        )).sorted()
     }
 }

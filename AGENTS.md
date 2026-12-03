@@ -18,10 +18,11 @@ Shared engineering standards: [Go](~/Codes/_standards/go.md) · [existing Java m
 
 ## 文档导航
 
+- [docs/SHARED_MODULE_MIGRATION_PLAN.md](~/Codes/SharedPlatform/docs/SHARED_MODULE_MIGRATION_PLAN.md)：当前共享模块迁移执行计划；剩余消费者、优先级、未提交工作保护、CI/部署阻塞、分步验收证据与明确不做的范围。开始下一轮迁移或评估“还有什么没做”前必读。
 - [docs/UNIFIED_COMPONENT_STANDARDS.md](~/Codes/SharedPlatform/docs/UNIFIED_COMPONENT_STANDARDS.md)：新增、评审或迁移任一跨产品公共组件，或排查共享模块 CI / Docker 构建前必读；统一配置、鉴权、健康检查、错误、重试、发布和迁移口径。
 - [docs/GO_EVENTS_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/GO_EVENTS_ARCHITECTURE.md): Materialized events, Kafka/Avro/Schema Registry boundaries, product-owned consumer commits, downstream completion evidence, and replay verification.
 - [docs/GO_DEDUP_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/GO_DEDUP_ARCHITECTURE.md)：新增、评审或迁移文本/图像去重指纹、本地整理 CLI 前必读。
-- [docs/GO_LLMCLIENT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/GO_LLMCLIENT_ARCHITECTURE.md)：新增、评审或迁移 Go 服务调用 OpenAI 兼容大模型网关前必读。
+- [docs/GO_LLMCLIENT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/GO_LLMCLIENT_ARCHITECTURE.md)：Go 网关客户端的 Chat、System One、传输与错误边界，以及私有依赖的镜像构建交付。
 - [docs/GO_SERVICEKIT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/GO_SERVICEKIT_ARCHITECTURE.md): Go service configuration, health checks, shutdown, worker lifetime, persistent-work progress checks, and basic PostgreSQL connections.
 - [docs/GO_OBJECTSTORE_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/GO_OBJECTSTORE_ARCHITECTURE.md)：新增、评审或迁移 Go 对象存储、S3 兼容后端、流式读写与签名能力前必读；产品键布局、授权、媒体派生和 GC 留在产品侧。
 - [docs/PUSHCENTER_GO_SDK_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/PUSHCENTER_GO_SDK_ARCHITECTURE.md)：新增、评审或迁移后端服务调用 PushCenter 前必读。
@@ -31,10 +32,10 @@ Shared engineering standards: [Go](~/Codes/_standards/go.md) · [existing Java m
 - [../_standards/workspace-docs/swift-docs/offline-first-sync.md](~/Codes/_standards/workspace-docs/swift-docs/offline-first-sync.md)：给共享客户端包增补离线队列能力、或评估下游应用是否该接入队列骨架前必读。**关键裁定**：当前骨架只有「顺序重放 + 失败即抛」，接入前必须先补失败分级、退避与终态判定，否则下游接入即能力倒退。
 - [docs/SWIFT_LOCATIONKIT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/SWIFT_LOCATIONKIT_ARCHITECTURE.md)：新增、评审或迁移 Apple 客户端位置变化检测、圆形地理围栏、授权阶梯、坐标转换、历史轨迹聚类、柔性日期解析前必读。
 - [docs/SWIFT_MACKIT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/SWIFT_MACKIT_ARCHITECTURE.md)：新建、抽取、接入、评审、排查或接手真机验收 macOS 共享基础能力（开机自启、菜单栏生命周期、藏图标后的找回、浮层点外面关、更新检查、发版脚本、新应用模板），或评估某段应用代码该不该迁进公共库前**必读**。不读会把登录网络包和菜单栏生命周期混成一包、做成必须全套接入的基类、把配色圆角抽成跨产品组件库，或把第一批已接源码当成还没做而重做骨架。
-- [go-authkit/AGENTS.md](~/Codes/SharedPlatform/go-authkit/AGENTS.md)：**统一用户身份鉴权库（唯一权威实现）**；新增/评审/排查任何服务的登录鉴权、JWT 校验、`X-User-Id` 信任前必读。Remote：`ssh://git@forgejo.caozc.top:2222/Max/go-authkit.git`
+- [go-authkit/AGENTS.md](~/Codes/SharedPlatform/go-authkit/AGENTS.md)：**统一用户身份鉴权库（唯一权威实现）**；新增/评审/排查任何服务的登录鉴权、JWT 校验、`X-User-Id` 信任，或 Sign in with Apple 服务端授权码换取/令牌撤销（子包 `appleauth`）前必读。Remote：`ssh://git@forgejo.caozc.top:2222/Max/go-authkit.git`
 - [go-events/](~/Codes/SharedPlatform/go-events/)：Go 事件链路库；迁移 JotBox 事件生产、Kafka/Avro/Schema Registry 编解码和消费端解析时使用。Remote：`ssh://git@forgejo.caozc.top:2222/Max/go-events.git`
 - [go-dedup/](~/Codes/SharedPlatform/go-dedup/)：文本+图像去重指纹 SDK 与本地整理 CLI；迁移上传去重、agent 整理相册/文档时使用。Remote：`ssh://git@forgejo.caozc.top:2222/Max/go-dedup.git`
-- [go-llmclient/](~/Codes/SharedPlatform/go-llmclient/)：Go 大模型网关客户端；迁移各服务 OpenAI 兼容 `/chat/completions` 调用、JSON 模式和重试时使用。Remote：`ssh://git@forgejo.caozc.top:2222/Max/go-llmclient.git`
+- [go-llmclient/](~/Codes/SharedPlatform/go-llmclient/)：Go 大模型网关客户端：`/chat/completions`、JSON 模式与 `/systemone` 决策。Remote：`ssh://git@forgejo.caozc.top:2222/Max/go-llmclient.git`
 - [go-servicekit/](~/Codes/SharedPlatform/go-servicekit/)：Go 服务基础包；迁移环境变量解析、`/healthz`、HTTP server、worker 生命周期、PostgreSQL pool 和重试工具时使用。Remote：`ssh://git@forgejo.caozc.top:2222/Max/go-servicekit.git`
 - [push-center-go/](~/Codes/SharedPlatform/push-center-go/)：PushCenter Go SDK；迁移后端服务推送调用时使用。Remote：`ssh://git@forgejo.caozc.top:2222/Max/push-center-go.git`
 - [web-ui-kit/](~/Codes/SharedPlatform/web-ui-kit/)：公开共享前端设计系统（`@x0c/ui` 与 `@x0c/tokens`，通过 GitHub Release 不可变 `.tgz` 压缩包免鉴权分发），含 Flat Monochrome Token、可选 Geist 字体、基础原语、后台外壳模式及预览 Playground。公开真源 `https://github.com/x0c/web-ui-kit`。
@@ -42,7 +43,7 @@ Shared engineering standards: [Go](~/Codes/_standards/go.md) · [existing Java m
 - [billing-kit-swift/](~/Codes/SharedPlatform/billing-kit-swift/)：Apple 内购与权益统一 Swift SDK（StoreKit 2 + Ed25519 离线快照校验）；架构见 [docs/BILLING_PLATFORM_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/BILLING_PLATFORM_ARCHITECTURE.md)。Remote：`ssh://git@forgejo.caozc.top:2222/Max/billing-kit-swift.git`
 - [client-kit-swift/](~/Codes/SharedPlatform/client-kit-swift/)：Swift 客户端基础包；迁移 Apple 客户端会话、Bearer 请求、网络状态、离线写队列基础设施时使用。Remote：`ssh://git@forgejo.caozc.top:2222/Max/client-kit-swift.git`
 - [location-kit-swift/](~/Codes/SharedPlatform/location-kit-swift/)：Swift 定位采集内核；迁移 Apple 客户端位置变化检测、圆形地理围栏（`GeofenceMonitor`）、授权阶梯、坐标转换、历史轨迹聚类、柔性日期解析时使用。Remote：`ssh://git@forgejo.caozc.top:2222/Max/location-kit-swift.git`
-- [markdown-kit-swift/](~/Codes/SharedPlatform/markdown-kit-swift/)：私有闭源 Markdown 引擎与原生 TextKit 2 渲染/编辑组件（`NeatMarkCore` + `NeatMarkdownKit`，含只读预览与全功能实时编辑双档位）；供 NeatMark 与 NeatEditor 商业版接入。Remote：`ssh://git@forgejo.caozc.top:2222/Max/markdown-kit-swift.git`
+- [markdown-kit-swift/](~/Codes/SharedPlatform/markdown-kit-swift/)：私有闭源 Markdown 引擎与原生 TextKit 2 渲染/编辑组件（`NeatMarkCore` + `NeatMarkdownKit`，含只读预览与全功能实时编辑双档位）；供 NeatMark 与 NeatEditor 商业版接入。架构、包结构、tag 锁定与引擎/产品差异闸门见 [docs/SWIFT_MARKDOWNKIT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/SWIFT_MARKDOWNKIT_ARCHITECTURE.md)。Remote：`ssh://git@forgejo.caozc.top:2222/Max/markdown-kit-swift.git`
 - [mac-kit-swift/](~/Codes/SharedPlatform/mac-kit-swift/)：macOS 应用基础包；迁移开机自启、菜单栏生命周期、浮层点外面关、权限检查或新开 Mac 应用脚手架时使用。公开依赖 `https://github.com/x0c/mac-kit-swift`。内网镜像 `ssh://git@forgejo.caozc.top:2222/Max/mac-kit-swift.git`。架构见 [docs/SWIFT_MACKIT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/SWIFT_MACKIT_ARCHITECTURE.md)。
 
 - [subswap-kit-swift/](~/Codes/SharedPlatform/subswap-kit-swift/)：Subswap 配额快照模型、解码排序与同心圆环 SwiftUI 组件库；供独立客户端与只读宿主端共用。公开依赖 `https://github.com/x0c/subswap-kit-swift`。内网镜像 `ssh://git@forgejo.caozc.top:2222/Max/subswap-kit-swift.git`。架构见 [docs/SWIFT_SUBSWAPKIT_ARCHITECTURE.md](~/Codes/SharedPlatform/docs/SWIFT_SUBSWAPKIT_ARCHITECTURE.md)。

@@ -86,7 +86,10 @@ struct SubswapQuotaTests {
         let rings = snapshot.ringValues(for: agy)
         // `reset_credits` must not enter concentric rings.
         #expect(rings.map(\.window) == ["gemini_5h", "claude_7d"])
-        #expect(agy.isQuotaUnavailable)
+        // Gemini still has capacity while Claude is exhausted, so only the Claude pool is blocked.
+        #expect(!agy.isQuotaUnavailable)
+        #expect(!agy.isPoolQuotaUnavailable(for: "gemini"))
+        #expect(agy.isPoolQuotaUnavailable(for: "claude"))
         #expect(agy.quotas.first(where: { $0.window == "reset_credits" })?.remainingDescription == "3")
 
         let pi = try #require(snapshot.accounts(for: "pi").first)
@@ -146,5 +149,73 @@ struct SubswapQuotaTests {
 
         let _ = SubswapQuotaPlaceholderView()
         #expect(SubswapQuotaPlaceholderView.placeholderSnapshot.hasData)
+    }
+
+    @Test("Multi-pool accounts split into <=3-ring pools with per-pool exhaustion and hues")
+    func multiPoolSplittingAndPerPoolAvailability() throws {
+        let now = Date(timeIntervalSinceReferenceDate: 750_000_000)
+        var account = AccountSnapshot(
+            id: "zxooxv@gmail.com",
+            provider: "antigravity",
+            providerDisplayName: "Antigravity / Gemini",
+            displayLabel: "zxooxv@gmail.com",
+            active: true,
+            billing: "flat",
+            manualOnly: false,
+            fetchState: "ready",
+            cachedAt: now,
+            quotas: [
+                QuotaSnapshot(provider: "antigravity", accountId: "zxooxv@gmail.com",
+                              window: "gemini_5h", used: 15, limit: 100,
+                              resetAt: now.addingTimeInterval(3_000), status: "ok",
+                              note: "Gemini · Five Hour Limit Remaining"),
+                QuotaSnapshot(provider: "antigravity", accountId: "zxooxv@gmail.com",
+                              window: "gemini_7d", used: 87, limit: 100,
+                              resetAt: now.addingTimeInterval(400_000), status: "ok",
+                              note: "Gemini · Weekly Limit Remaining"),
+                QuotaSnapshot(provider: "antigravity", accountId: "zxooxv@gmail.com",
+                              window: "claude_5h", used: 100, limit: 100,
+                              resetAt: now.addingTimeInterval(7_200), status: "exhausted",
+                              note: "Claude/GPT · Five Hour Limit Remaining"),
+                QuotaSnapshot(provider: "antigravity", accountId: "zxooxv@gmail.com",
+                              window: "claude_7d", used: 50, limit: 100,
+                              resetAt: now.addingTimeInterval(500_000), status: "ok",
+                              note: "Claude/GPT · Weekly Limit Remaining"),
+            ]
+        )
+        let snapshot = SubswapSnapshot(generatedAt: now, accounts: [account])
+        #expect(!account.isQuotaUnavailable)
+        #expect(!account.isPoolQuotaUnavailable(for: "gemini"))
+        #expect(account.isPoolQuotaUnavailable(for: "claude"))
+
+        let pools = snapshot.ringPools(for: account)
+        #expect(pools.count == 2)
+        #expect(pools[0].title == "Gemini")
+        #expect(pools[0].rings.map(\.label) == ["5h", "7d"])
+        #expect(!pools[0].isUnavailable)
+        #expect(pools[1].title == "Claude/GPT")
+        #expect(pools[1].rings.map(\.label) == ["5h", "7d"])
+        #expect(pools[1].isUnavailable)
+
+        let geminiHues = snapshot.ringHues(for: pools[0])
+        #expect(geminiHues["gemini_5h"] == .short)
+        #expect(geminiHues["gemini_7d"] == .week)
+
+        let claudeHues = snapshot.ringHues(for: pools[1])
+        #expect(claudeHues["claude_5h"] == .unavailable)
+        #expect(claudeHues["claude_7d"] == .unavailable)
+
+        let widgetPool = snapshot.widgetRingPool(for: account)
+        #expect(widgetPool.id == "gemini")
+        #expect(widgetPool.rings.count == 2)
+
+        // When Gemini is also exhausted, the whole account becomes unavailable.
+        account.quotas[0].used = 100
+        account.quotas[0].status = "exhausted"
+        #expect(account.isQuotaUnavailable)
+        let allExhaustedSnapshot = SubswapSnapshot(generatedAt: now, accounts: [account])
+        for pool in allExhaustedSnapshot.ringPools(for: account) {
+            #expect(pool.isUnavailable)
+        }
     }
 }

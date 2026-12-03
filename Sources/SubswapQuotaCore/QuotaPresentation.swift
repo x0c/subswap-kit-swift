@@ -27,6 +27,31 @@ public enum QuotaWindowOrder {
         }
     }
 
+    /// 拆分带子池前缀的窗口名（如 `gemini_5h`、`claude_7d`、`gemini_five_hour`）。
+    /// 普通单池窗口（如 `five_hour`、`seven_day`、`20d`）和无时长后缀的池名返回 `nil`。
+    public static func poolComponents(for window: String) -> (poolKey: String, windowToken: String)? {
+        guard durationSeconds(for: window) == nil else { return nil }
+        for knownSuffix in ["five_hour", "seven_day", "month"] {
+            let suffix = "_\(knownSuffix)"
+            if window.hasSuffix(suffix) {
+                let prefix = String(window.dropLast(suffix.count))
+                if !prefix.isEmpty { return (prefix.lowercased(), knownSuffix) }
+            }
+        }
+        guard let separator = window.lastIndex(of: "_") else { return nil }
+        let prefix = String(window[..<separator])
+        let token = String(window[window.index(after: separator)...])
+        guard !prefix.isEmpty, durationSeconds(for: token) != nil else { return nil }
+        return (prefix.lowercased(), token)
+    }
+
+    /// 供同池内排序与色相判断使用的窗口时长（秒），同时兼容单池窗口与 `<pool>_<duration>`。
+    public static func poolWindowDurationSeconds(for window: String) -> UInt64? {
+        if let direct = durationSeconds(for: window) { return direct }
+        guard let components = poolComponents(for: window) else { return nil }
+        return durationSeconds(for: components.windowToken)
+    }
+
     /// 解析 CLI 的时长 token：`20d` / `3h` / `90m` / `45s`。
     private static func parseDurationToken(_ token: String) -> UInt64? {
         guard let unit = token.last,
@@ -124,21 +149,76 @@ public extension SubswapSnapshot {
 }
 
 public extension AccountSnapshot {
+    private static func isExhaustedQuota(_ quota: QuotaSnapshot) -> Bool {
+        quota.remainingFraction != nil && (quota.status == "exhausted" || quota.used >= quota.limit)
+    }
+
+    /// 单个命名子池是否耗尽：同一子池内窗口叠加，任一已知窗口耗尽即阻断该池。
+    func isPoolQuotaUnavailable(for poolKey: String) -> Bool {
+        let normalized = poolKey.lowercased()
+        let gating = quotas.filter { $0.window != "reset_credits" && $0.poolKey == normalized }
+        return gating.contains(where: Self.isExhaustedQuota)
+    }
+
     /// 只按已知额度判定整号耗尽；同步失败与自动换号的提前阈值不代表不可用。
+    /// - Cursor 的各额度池并行（全部已知耗尽才不可用）；
+    /// - 多命名子池（如 Antigravity 的 Gemini 与 Claude/GPT）按池内叠加、池间并行判定；
+    /// - 单池 Provider（Claude / Codex 等）窗口叠加，任一已知窗口耗尽即阻断。
     var isQuotaUnavailable: Bool {
         let gating = quotas.filter { $0.window != "reset_credits" }
-        func exhausted(_ quota: QuotaSnapshot) -> Bool {
-            quota.remainingFraction != nil && (quota.status == "exhausted" || quota.used >= quota.limit)
-        }
-        // Cursor 的各额度池并行；其他 Provider 的窗口叠加，任一耗尽即阻断。
+        guard !gating.isEmpty else { return false }
         if provider == "cursor" {
-            return !gating.isEmpty && gating.allSatisfy(exhausted)
+            return gating.allSatisfy(Self.isExhaustedQuota)
         }
-        return gating.contains(where: exhausted)
+        let grouped = Dictionary(grouping: gating) { $0.poolKey ?? "" }
+        let namedPools = grouped.keys.filter { !$0.isEmpty }
+        if namedPools.count >= 2 {
+            return grouped.values.allSatisfy { pool in
+                pool.contains(where: Self.isExhaustedQuota)
+            }
+        }
+        return gating.contains(where: Self.isExhaustedQuota)
     }
 }
 
 public extension QuotaSnapshot {
+    /// 命名子池键（如 `"gemini"` / `"claude"`）；单池或无子池分组返回 `nil`。
+    var poolKey: String? {
+        if window == "reset_credits" { return nil }
+        if let components = QuotaWindowOrder.poolComponents(for: window) {
+            return components.poolKey
+        }
+        if let name = notePoolName {
+            return name.lowercased()
+        }
+        return nil
+    }
+
+    /// 命名子池展示名（优先取 `note` 中 `"<池名> · <说明>"` 的池名，否则按前缀首字母大写）。
+    var poolDisplayName: String? {
+        if window == "reset_credits" { return nil }
+        if let name = notePoolName { return name }
+        guard let key = QuotaWindowOrder.poolComponents(for: window)?.poolKey else { return nil }
+        return key.capitalized
+    }
+
+    /// 去掉子池前缀后的窗口 token（例如 `gemini_5h` → `5h`，普通 `five_hour` 保持不变）。
+    var poolWindowToken: String {
+        QuotaWindowOrder.poolComponents(for: window)?.windowToken ?? window
+    }
+
+    /// 在子池行内使用的无前缀窗口标签（例如 `5h` / `7d`）。
+    var poolShortWindow: String {
+        Self.shortLabel(for: poolWindowToken)
+    }
+
+    private var notePoolName: String? {
+        guard let raw = note?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let separator = raw.range(of: " · ")
+        else { return nil }
+        let group = raw[..<separator.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        return group.isEmpty ? nil : group
+    }
     /// Unknown data is deliberately distinct from an exhausted balance.
     var remainingFraction: Double? {
         guard status != "unknown", window != "reset_credits", let usedFraction else { return nil }
